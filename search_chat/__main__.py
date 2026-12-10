@@ -3,7 +3,7 @@ import os
 import sys
 from pathlib import Path
 
-from search_chat.args import parse_args
+from search_chat.args import output_mode, parse_args
 from search_chat.database import (
     close_db, find_indexed_session, get_missing_since, get_session_epochs,
     get_session_messages, index_session, jit_reindex, open_db, prune_missing,
@@ -152,7 +152,7 @@ def _handle_extract(args, conn, project_dir, project_dir_name):
         ))
         for line in lines:
             print(line)
-        print(format_archive_footer())
+        print(format_archive_footer(mode=output_mode(args), user_text=args.user_text))
 
 
 def _handle_search(args, conn, project_dir, project_dir_name):

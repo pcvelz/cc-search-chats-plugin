@@ -1,5 +1,5 @@
 """Tests for CLI argument parsing."""
-from search_chat.args import parse_args
+from search_chat.args import output_mode, parse_args
 
 
 class TestParseArgs:
@@ -90,13 +90,13 @@ class TestParseArgs:
         args = parse_args(['S: a1b2c3d4-1234-5678-abcd-ef0123456789 | C: [█░░░] 265k/1M | D5/7: On Pace'])
         assert args.extract_session == 'a1b2c3d4-1234-5678-abcd-ef0123456789'
         assert args.query == '265k/1M D5/7 On Pace'
-        assert args.tail_lines == 200
+        assert args.tail_lines == 0  # whole chat by default
 
     def test_embedded_full_uuid_in_messy_text(self):
         args = parse_args(['Session: a1b2c3d4-1234-5678-abcd-ef0123456789 | done'])
         assert args.extract_session == 'a1b2c3d4-1234-5678-abcd-ef0123456789'
         assert args.query == 'Session done'
-        assert args.tail_lines == 200
+        assert args.tail_lines == 0  # whole chat by default
 
     def test_embedded_full_uuid_with_remaining_filter_text(self):
         args = parse_args(['S: a1b2c3d4-1234-5678-abcd-ef0123456789 redis cache'])
@@ -164,7 +164,7 @@ class TestParseArgs:
         args = parse_args(['fa920eeb\n\nit still xeems unresolved'])
         assert args.extract_session == 'fa920eeb'
         assert args.query == 'it still xeems unresolved'
-        assert args.tail_lines == 200
+        assert args.tail_lines == 0  # whole chat by default
 
     def test_multiline_full_uuid_with_filter(self):
         args = parse_args(['abcdef01-2345-6789-abcd-ef0123456789\nredis cache'])
@@ -192,7 +192,7 @@ class TestParseArgs:
         args = parse_args(['c80ee9c2', '--', 'tail', '200'])
         assert args.extract_session == 'c80ee9c2'
         assert args.query == ''
-        assert args.tail_lines == 200
+        assert args.tail_lines == 0  # whole chat by default
 
     def test_bare_separator_discards_trailing_prose_single_string(self):
         # When $ARGUMENTS arrives as one argv element the whitespace collapse
@@ -201,7 +201,7 @@ class TestParseArgs:
         args = parse_args(['c80ee9c2 -- tail 200'])
         assert args.extract_session == 'c80ee9c2'
         assert args.query == ''
-        assert args.tail_lines == 200
+        assert args.tail_lines == 0  # whole chat by default
 
     def test_bare_separator_discards_trailing_prose_full_uuid(self):
         args = parse_args(['a1b2c3d4-1234-5678-abcd-ef0123456789', '--', 'summarize'])
@@ -213,3 +213,64 @@ class TestParseArgs:
         args = parse_args(['--', 'redis', 'cache'])
         assert args.extract_session == ''
         assert args.query == ''
+
+    # --- Whole-chat default (no implicit tail / line cap) -------------------
+
+    def test_bare_short_id_extracts_whole_chat(self):
+        args = parse_args(['f83776d1'])
+        assert args.extract_session == 'f83776d1'
+        assert args.tail_lines == 0
+        assert args.max_lines == 0
+
+    def test_bare_full_uuid_extracts_whole_chat(self):
+        args = parse_args(['a1b2c3d4-1234-5678-abcd-ef0123456789'])
+        assert args.tail_lines == 0
+        assert args.max_lines == 0
+
+    def test_explicit_extract_extracts_whole_chat(self):
+        args = parse_args(['--extract', 'f83776d1'])
+        assert args.tail_lines == 0
+        assert args.max_lines == 0
+
+    def test_explicit_tail_still_wins(self):
+        args = parse_args(['f83776d1 --tail 50'])
+        assert args.tail_lines == 50
+
+    def test_explicit_max_lines_still_wins(self):
+        args = parse_args(['f83776d1', '--max-lines', '300'])
+        assert args.max_lines == 300
+        args = parse_args(['f83776d1 --max-lines 300'])
+        assert args.max_lines == 300
+
+    def test_extract_matches_keeps_per_session_cap(self):
+        args = parse_args(['redis', '--extract-matches'])
+        assert args.max_lines == 500
+
+    # --- Binary output mode: bare id + flags = show, ANY text = silent -------
+
+    def test_mode_show_for_bare_id(self):
+        assert output_mode(parse_args(['f83776d1'])) == 'show'
+
+    def test_mode_show_for_bare_id_with_flags(self):
+        assert output_mode(parse_args(['f83776d1 --tail 50 --context 2'])) == 'show'
+        assert output_mode(parse_args(['--extract', 'f83776d1', '--tail', '50'])) == 'show'
+
+    def test_mode_silent_for_filter_words(self):
+        assert output_mode(parse_args(['bbfba5e4', 'chrome', 'tag'])) == 'silent'
+
+    def test_mode_silent_for_multiline_instruction(self):
+        args = parse_args(['f83776d1\n\nFirst of all, make it fetch the WHOLE chat by default'])
+        assert output_mode(args) == 'silent'
+        assert 'WHOLE chat' in args.user_text
+
+    def test_mode_silent_for_prose_after_separator(self):
+        # `--` keeps prose out of the FILTER, but it is still user text.
+        args = parse_args(['c80ee9c2 -- what did we decide?'])
+        assert args.query == ''
+        assert output_mode(args) == 'silent'
+        args = parse_args(['c80ee9c2', '--', 'what', 'did', 'we', 'decide?'])
+        assert args.query == ''
+        assert output_mode(args) == 'silent'
+
+    def test_mode_silent_for_explicit_extract_with_text(self):
+        assert output_mode(parse_args(['--extract', 'f83776d1', 'why', 'did', 'push', 'fail'])) == 'silent'

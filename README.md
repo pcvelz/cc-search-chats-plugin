@@ -25,7 +25,7 @@ Copy that Session ID and mention it naturally in a new conversation:
 
 > "I had an issue in session **26083761** — can you look up what happened?"
 
-The agent retrieves the last 200 lines of context automatically — no special commands needed.
+The agent retrieves the whole session automatically (add `--tail N` for only the last N lines) — no special commands needed.
 
 ## Installation
 
@@ -136,9 +136,9 @@ The plugin figures out what you mean from context:
 | `--extract ID` | Extract specific session | - |
 | `--extract-matches` | Auto-extract top matches | false |
 | `--extract-limit N` | Number to extract | 5 |
-| `--max-lines N` | Max lines per extraction | 500 |
+| `--max-lines N` | Max lines per extraction | unlimited (session ID); 500 per `--extract-matches` hit |
 | `--context N` | Messages of context around filter matches | 0 |
-| `--tail N` | Show only last N lines of extraction | 200 (session extraction) |
+| `--tail N` | Show only last N lines of extraction | none - whole chat |
 | `--include-agents` | Include subagent conversations in search/extraction | off |
 | `--include-self` | Include current session in results (excluded by default) | off |
 | `--exclude-session ID` | Exclude a specific session by ID | - |
@@ -193,6 +193,12 @@ Chat sessions are stored in `~/.claude/projects/` as JSONL files. This plugin:
 4. Index updates incrementally when session files change
 
 ## Release Notes
+
+### [v2.0.14](https://github.com/pcvelz/cc-search-chats-plugin/releases/tag/v2.0.14) - Whole-chat extraction and a revocable `show` mode
+
+- **Change:** `/search-chat <session-id>` (and `--extract ID`) now extracts the WHOLE chat by default. The implicit last-200-lines tail and the 500-line cap are gone; pass `--tail N` or `--max-lines N` to limit. `--extract-matches` keeps its 500-line cap per hit.
+- **New:** `/search-chat` follows the same binary output contract as `/summarize-chat`. The script prints an `OUTPUT MODE:` footer: `show` only for a bare session ID plus flags, `silent` for ANY other text (a question, filter words, prose after `--`). In `silent` mode the agent acts on your text and does not recap the session.
+- **Fix:** `show` mode is now revoked by ANY later user message, whether sent mid-turn or as the next prompt. A bare `/summarize-chat <id>` followed by "find the ticket ..." no longer pastes the summary when the background result lands; the summary stays private context. Show-mode summaries carry a guard line so a late background result still carries the check.
 
 ### [v2.0.13](https://github.com/pcvelz/cc-search-chats-plugin/releases/tag/v2.0.13) - `/summarize-chat` binary output contract
 

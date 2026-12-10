@@ -41,6 +41,18 @@ class TestArchiveMarkers:
     def test_footer(self):
         footer = format_archive_footer()
         assert 'END ARCHIVED' in footer
+        assert 'OUTPUT MODE' not in footer
+
+    def test_footer_show_mode_is_revocable(self):
+        footer = format_archive_footer(mode='show')
+        assert 'OUTPUT MODE: show' in footer
+        assert 'REVOKED' in footer
+
+    def test_footer_silent_mode_names_user_text(self):
+        footer = format_archive_footer(mode='silent', user_text='why did the push fail')
+        assert 'OUTPUT MODE: silent' in footer
+        assert 'why did the push fail' in footer
+        assert 'Do NOT summarize' in footer
 
 
 class TestBuildExtractionLines:

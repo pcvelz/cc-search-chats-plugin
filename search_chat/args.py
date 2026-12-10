@@ -37,6 +37,11 @@ class Args:
     list_results_session: str = ''
     auto_detected_uuid: bool = False
     original_query: str = ''
+    max_lines_set: bool = False
+    # Text the user typed beside a session id (filter words or prose, including
+    # anything after a bare `--`). Empty = bare id + flags = output mode `show`;
+    # non-empty = output mode `silent` (see output_mode()).
+    user_text: str = ''
 
 
 def _extract_embedded_uuid(text: str) -> str:
@@ -63,6 +68,7 @@ def parse_args(argv: list[str] | None = None) -> Args:
 
     args = Args()
     query_parts: list[str] = []
+    trailing_prose = ''
     i = 0
 
     while i < len(argv):
@@ -79,7 +85,7 @@ def parse_args(argv: list[str] | None = None) -> Args:
         elif arg == '--extract-limit' and i + 1 < len(argv):
             args.extract_limit = int(argv[i + 1]); i += 2
         elif arg == '--max-lines' and i + 1 < len(argv):
-            args.max_lines = int(argv[i + 1]); i += 2
+            args.max_lines = int(argv[i + 1]); args.max_lines_set = True; i += 2
         elif arg == '--context' and i + 1 < len(argv):
             args.context_lines = int(argv[i + 1]); i += 2
         elif arg == '--tail' and i + 1 < len(argv):
@@ -105,8 +111,9 @@ def parse_args(argv: list[str] | None = None) -> Args:
             args.list_results_session = argv[i + 1]; i += 2
         elif arg == '--':
             # Bare `--` is a separator between the session ID and natural-language
-            # follow-up (e.g. "c80ee9c2 -- tail 200"). Discard everything after —
-            # it is prose, not search terms or flags.
+            # follow-up (e.g. "c80ee9c2 -- tail 200"). It is prose, not search
+            # terms or flags: never a filter, but it IS user text (silent mode).
+            trailing_prose = ' '.join(' '.join(argv[i + 1:]).split())
             break
         elif arg.startswith('--'):
             print(f"Warning: Unknown option '{arg}' (ignored)", file=sys.stderr)
@@ -152,9 +159,7 @@ def parse_args(argv: list[str] | None = None) -> Args:
         if UUID_FULL.match(first) or UUID_PARTIAL.match(first) or UUID_SHORT.match(first):
             args.extract_session = first
             args.auto_detected_uuid = True
-            # Default --tail 200 for UUID extraction (unless explicitly set)
-            if args.tail_lines == 0:
-                args.tail_lines = 200
+            # No default --tail: a bare session id extracts the WHOLE chat.
             remaining = words[1:]
             new_query_parts: list[str] = []
             j = 0
@@ -165,7 +170,7 @@ def parse_args(argv: list[str] | None = None) -> Args:
                 elif w == '--context' and j + 1 < len(remaining):
                     args.context_lines = int(remaining[j + 1]); j += 2
                 elif w == '--max-lines' and j + 1 < len(remaining):
-                    args.max_lines = int(remaining[j + 1]); j += 2
+                    args.max_lines = int(remaining[j + 1]); args.max_lines_set = True; j += 2
                 elif w == '--extract-matches':
                     args.extract_matches = True; j += 1
                 elif w == '--include-agents':
@@ -179,12 +184,14 @@ def parse_args(argv: list[str] | None = None) -> Args:
                 elif w == '--':
                     # User typed `session-id -- follow-up instructions`.
                     # Everything after the bare `--` is natural-language prose,
-                    # not search terms — discard it so the extraction runs
-                    # without a filter (full session output).
+                    # not search terms — never a filter (full session output),
+                    # but still user text for the output-mode contract.
+                    trailing_prose = ' '.join([trailing_prose] + remaining[j + 1:]).strip()
                     break
                 else:
                     new_query_parts.append(w); j += 1
             args.query = ' '.join(new_query_parts)
+            args.user_text = ' '.join(p for p in (args.query, trailing_prose) if p)
 
     # Second chance: embedded full UUID inside messy text (e.g. status bar copy-paste).
     # Short UUIDs are NOT scanned here to avoid false positives in prose.
@@ -193,9 +200,8 @@ def parse_args(argv: list[str] | None = None) -> Args:
         if embedded:
             args.extract_session = embedded
             args.auto_detected_uuid = True
-            if args.tail_lines == 0:
-                args.tail_lines = 200
             args.query = _clean_query_after_uuid_removal(args.query, embedded)
+            args.user_text = args.query
 
     # Second chance: a short 8-hex token appears somewhere in the query (not just
     # at position 0).  This catches status-bar copy-paste like "Balanced | S:
@@ -224,13 +230,33 @@ def parse_args(argv: list[str] | None = None) -> Args:
                 if has_chrome:
                     args.extract_session = candidate
                     args.auto_detected_uuid = True
-                    if args.tail_lines == 0:
-                        args.tail_lines = 200
                     args.query = _clean_query_after_uuid_removal(args.query, candidate)
                     if not args.query.strip():
                         args.query = ''
+                    args.user_text = args.query
+
+    # Explicit `--extract ID` + text: that text is the user's, too.
+    if args.extract_session and not args.auto_detected_uuid:
+        args.user_text = ' '.join(p for p in (args.query, trailing_prose) if p)
+
+    # Single-session extraction returns the WHOLE chat by default: no tail and
+    # no line cap unless the caller set --tail / --max-lines. --extract-matches
+    # (several sessions at once) keeps its per-session cap.
+    if args.extract_session and not args.extract_matches and not args.max_lines_set:
+        args.max_lines = 0
 
     return args
+
+
+def output_mode(args: Args) -> str:
+    """Binary output contract for a session-id invocation.
+
+    ``show``   - ONLY a session id + flags: a readout of the session is the
+                 deliverable.
+    ``silent`` - ANY other text beside the id: the transcript is private
+                 context and the agent acts on that text instead.
+    """
+    return 'silent' if args.user_text.strip() else 'show'
 
 
 def _print_help():
@@ -256,9 +282,10 @@ Extraction Options:
   --extract ID       Extract conversation from specific session ID
   --extract-matches  Auto-extract from top search matches
   --extract-limit N  Number of matches to extract (default: 5)
-  --max-lines N      Max lines per session extraction (default: 500)
+  --max-lines N      Max lines per session extraction (default: unlimited for a
+                     single session id / --extract; 500 per --extract-matches hit)
   --context N        Messages of context around filter matches (default: 0)
-  --tail N           Show only last N lines of extraction
+  --tail N           Show only last N lines of extraction (default: whole chat)
 
 Examples:
   search-chat.sh 'staging deploy'                     # Search only
